@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Произношение</title>
+    <style>
+        body { 
+            font-family: Arial; 
+            max-width: 600px; 
+            margin: 50px auto; 
+            text-align: center;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            min-height: 100vh;
+        }
+        button { 
+            padding: 10px 20px; 
+            margin: 10px; 
+            font-size: 16px; 
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        button:active { transform: scale(0.95); }
+        .hidden { display: none; }
+        #current-word { 
+            font-size: 32px; 
+            font-weight: bold; 
+            margin: 20px; 
+            color: #ffd700;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        .score { font-size: 20px; }
+        
+        #speak-btn { 
+            background: #ff6b6b;
+            color: white; 
+            border: none; 
+            border-radius: 25px; 
+            padding: 15px 30px; 
+            font-size: 18px;
+        }
+        #speak-btn:hover { 
+            background: #ee5a24;
+            transform: scale(1.1);
+            box-shadow: 0 0 20px rgba(255,107,107,0.6);
+        }
+        #speak-btn:not(:disabled) {
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255,107,107,0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(255,107,107,0); }
+            100% { box-shadow: 0 0 0 0 rgba(255,107,107,0); }
+        }
+        
+        #next-btn { 
+            background: #4ecdc4;
+            color: white; 
+            border: none; 
+            border-radius: 25px; 
+            padding: 10px 25px;
+        }
+        #next-btn:hover { 
+            background: #44b3ab;
+            transform: translateY(-3px);
+            box-shadow: 0 5px 15px rgba(78,205,196,0.4);
+        }
+        
+        #start-screen button {
+            background: white;
+            color: #764ba2;
+            border: 3px solid white;
+            border-radius: 30px;
+            padding: 12px 30px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        #start-screen button:hover {
+            background: transparent;
+            color: white;
+            transform: scale(1.1) rotate(-3deg);
+        }
+        
+        #dict-btn {
+            background: rgba(255,255,255,0.2);
+            color: white;
+            border: 2px solid white;
+            border-radius: 25px;
+            padding: 10px 25px;
+        }
+        #dict-btn:hover {
+            background: rgba(255,255,255,0.4);
+            transform: scale(1.05);
+        }
+        
+        #dictionary {
+            background: rgba(255,255,255,0.15);
+            border-radius: 15px;
+            padding: 20px;
+            margin-top: 20px;
+            text-align: left;
+            backdrop-filter: blur(5px);
+        }
+        .level-title {
+            color: #ffd700;
+            font-size: 20px;
+            margin-top: 15px;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+        .word-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.2);
+        }
+        .word-row:hover { background: rgba(255,255,255,0.1); }
+        .word-ru { color: #ffd700; }
+        .word-en { color: white; font-style: italic; }
+    </style>
+</head>
+<body>
+    <h1>🎤 Произношение</h1>
+    
+    <button id="dict-btn" onclick="toggleDictionary()">📖 Словарь</button>
+    <div id="dictionary" class="hidden"></div>
+    
+    <div id="start-screen">
+        <p>Выбери уровень:</p>
+        <button onclick="startGame('easy')">easy 😀</button>
+        <button onclick="startGame('medium')">medium 😐</button>
+        <button onclick="startGame('hard')">hard 😠</button>
+        <button onclick="startGame('superhard')">superhard 😈</button>
+    </div>
+
+    <div id="game-area" class="hidden">
+        <div class="score">Счёт: <span id="score">0</span> | Ошибок: <span id="errors">0</span></div>
+        <div id="current-word"></div>
+        <button id="speak-btn">🎙️ Сказать ответ</button>
+        <div id="user-speech"></div>
+        <div id="message"></div>
+        <button id="next-btn" class="hidden">➡️ Дальше</button>
+    </div>
+
+    <div id="game-over" class="hidden">
+        <h2>Игра окончена!</h2>
+        <p id="final-score"></p>
+        <button onclick="location.reload()">🔄 Заново</button>
+    </div>
+
+    <script>
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            alert('Ваш браузер не поддерживает распознавание речи. Попробуйте Chrome.');
+        }
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'en-US';
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+
+        async function startGame(level) {
+            const resp = await fetch('/start', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({level})
+            });
+            const data = await resp.json();
+            if (data.error) return alert(data.error);
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('game-area').classList.remove('hidden');
+            loadNextWord();
+        }
+
+        async function loadNextWord() {
+            const resp = await fetch('/next_word');
+            const data = await resp.json();
+            if (data.game_over) {
+                endGame(data.score, data.errors);
+                return;
+            }
+            document.getElementById('current-word').textContent = data.word;
+            document.getElementById('user-speech').textContent = '';
+            document.getElementById('message').textContent = '';
+            document.getElementById('speak-btn').disabled = false;
+            document.getElementById('next-btn').classList.add('hidden');
+        }
+
+        document.getElementById('speak-btn').onclick = () => {
+            document.getElementById('user-speech').textContent = '🎤 Говорите...';
+            recognition.start();
+        };
+
+        recognition.onresult = async (event) => {
+            const userText = event.results[0][0].transcript;
+            document.getElementById('user-speech').textContent = 'Вы сказали: ' + userText;
+            document.getElementById('speak-btn').disabled = true;
+
+            const resp = await fetch('/check', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({text: userText})
+            });
+            const data = await resp.json();
+            document.getElementById('score').textContent = data.score;
+            document.getElementById('errors').textContent = data.errors;
+            document.getElementById('message').textContent = data.message +
+                ' (правильно: ' + data.correct_answer + ')';
+            if (data.game_over) {
+                endGame(data.score, data.errors);
+            } else {
+                document.getElementById('next-btn').classList.remove('hidden');
+            }
+        };
+
+        recognition.onerror = (event) => {
+            document.getElementById('user-speech').textContent = 'Ошибка: ' + event.error;
+            document.getElementById('speak-btn').disabled = false;
+        };
+
+        document.getElementById('next-btn').onclick = loadNextWord;
+
+        function endGame(score, errors) {
+            document.getElementById('game-area').classList.add('hidden');
+            document.getElementById('game-over').classList.remove('hidden');
+            const msg = (errors >= 3) ? 'Ты проиграл 😭' : 'Молодец! 🥳';
+            document.getElementById('final-score').textContent =
+                `Счёт: ${score} | Ошибок: ${errors}. ${msg}`;
+        }
+
+        async function toggleDictionary() {
+            const dict = document.getElementById('dictionary');
+            const btn = document.getElementById('dict-btn');
+            
+            if (dict.classList.contains('hidden')) {
+                const resp = await fetch('/dictionary');
+                const data = await resp.json();
+                
+                let html = '';
+                const levelNames = {
+                    'easy': '😀 Лёгкий',
+                    'medium': '😐 Средний',
+                    'hard': '😠 Сложный',
+                    'superhard': '😈 Очень сложный'
+                };
+                
+                for (let level in data) {
+                    html += `<div class="level-title">${levelNames[level] || level}</div>`;
+                    for (let word in data[level]) {
+                        html += `
+                            <div class="word-row">
+                                <span class="word-ru">${word}</span>
+                                <span class="word-en">${data[level][word]}</span>
+                            </div>
+                        `;
+                    }
+                }
+                
+                dict.innerHTML = html;
+                dict.classList.remove('hidden');
+                btn.textContent = '📖 Скрыть словарь';
+                dict.scrollIntoView({ behavior: 'smooth' });
+            } else {
+                dict.classList.add('hidden');
+                btn.textContent = '📖 Словарь';
+            }
+        }
+    </script>
+</body>
+</html>
